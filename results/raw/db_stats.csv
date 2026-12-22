@@ -1,0 +1,9 @@
+db,table,rows
+relbench_download,article,105542
+relbench_download,customer,1371980
+relbench_download,transactions,15453651
+relbench_download,TOTAL,16931173
+message_passing_view,article,105542
+message_passing_view,customer,1371980
+message_passing_view,transactions,15187287
+message_passing_view,TOTAL,16664809

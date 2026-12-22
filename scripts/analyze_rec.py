@@ -16,8 +16,14 @@ For linked cells of the two-tower head the test metric of the second, permuted b
 Post hoc contrasts (article IDs, reference settings, depth and batching) are computed
 the same way for every pair whose two runs are present, and written to a separate file.
 
-Outputs: results/tables/rec_summary<suffix>.csv, rec_contrasts<suffix>.csv, rec_posthoc<suffix>.csv
-(LaTeX tables: scripts/make_paper_tables.py).
+Matched contrasts (the paper's Fig. 2): both sides of every pair use the SAME
+fine-tuning setting (depth and batching), so every pretraining objective is compared with "no
+pretraining" under its own setting, and item-level targets with pooled targets in every setting.
+"seeds_separated" is true if all fine-tuning seeds of one side lie above all seeds of the other; the
+bootstrap intervals alone cover the test customers, not the seeds.
+
+Outputs: results/tables/rec_summary<suffix>.csv, rec_contrasts<suffix>.csv, rec_posthoc<suffix>.csv,
+rec_matched<suffix>.csv (LaTeX table and figure: scripts/make_paper_tables.py, make_paper_figures.py).
 Usage: python scripts/analyze_rec.py [--boot 2000] [--suffix ""] [--methods ...]
 """
 import argparse
@@ -28,7 +34,12 @@ import numpy as np
 import pandas as pd
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-METHODS = ["scratch", "tve1", "basejepa", "control", "link", "item", "full"]
+# Fine-tuning settings: every method belongs to exactly one, whose first entry is "no pretraining".
+SETTINGS = {"2 layers, mixed cutoffs": ["scratch", "tve1", "basejepa", "item-ref"],
+            "3 layers, same cutoff": ["scratch3", "control", "link", "item", "full", "item-noid"],
+            "3 layers, mixed cutoffs": ["scratch3m", "control-m", "item-m"]}
+SETTING_OF = {m: name for name, ms in SETTINGS.items() for m in ms}
+METHODS = list(SETTING_OF)
 HEADS = ["twotower", "idgnn"]
 MAP, RECALL = "link_prediction_map", "link_prediction_recall"
 CONTRASTS = [("item", "control", "+Item $-$ Control"), ("link", "control", "+Link $-$ Control"),
@@ -40,12 +51,34 @@ POSTHOC = [("item-noid", "control", "no-ids"), ("item", "item-noid", "no-ids"),
            ("scratch3m", "scratch", "depth-batching"), ("scratch3", "scratch3m", "depth-batching"),
            ("item-m", "control-m", "mixed-cutoff"), ("control-m", "scratch3m", "mixed-cutoff"),
            ("item-m", "scratch3m", "mixed-cutoff"), ("item-m", "scratch", "mixed-cutoff")]
+# (a, b, research question of the paper): matched pairs. RQ1 item-level vs pooled
+# targets, RQ2 linking, RQ3 pretraining vs none, "setting": no pretraining on both sides.
+MATCHED = ([("item-ref", "basejepa", "RQ1"), ("item", "control", "RQ1"), ("item-noid", "control", "RQ1"),
+            ("item-m", "control-m", "RQ1"),
+            ("link", "control", "RQ2"), ("full", "item", "RQ2")]
+           + [(m, ms[0], "RQ3") for ms in SETTINGS.values() for m in ms[1:]]
+           + [("scratch3m", "scratch", "setting"), ("scratch3", "scratch3m", "setting")])
 
 
 def load_ap(log_dir, tag="best-test-ap"):
     run_dir = os.path.join(ROOT, log_dir)
     files = sorted(f for f in os.listdir(run_dir) if re.fullmatch(rf"run\d+-{tag}\.npy", f)) if os.path.isdir(run_dir) else []
     return np.stack([np.load(os.path.join(run_dir, f)) for f in files]).mean(0) if files else None
+
+
+def bootstrap_means(aps, boot, seed=0, chunk=50):
+    """MAP (x100) of every method on ``boot`` resamples of the test customers -> {method: (boot,)}.
+
+    All methods see the same resamples, so differences of these means are paired bootstrap
+    differences. A resample is held as its customer counts, which makes one pass serve all methods."""
+    methods, rng = list(aps), np.random.default_rng(seed)
+    values = 100 * np.stack([aps[m] for m in methods], axis=1).astype(np.float64)      # customers x methods
+    n, out = len(values), []
+    for start in range(0, boot, chunk):
+        idx = rng.integers(0, n, size=(min(chunk, boot - start), n))
+        counts = np.stack([np.bincount(row, minlength=n) for row in idx]).astype(np.float64)
+        out.append(counts @ values / n)
+    return dict(zip(methods, np.concatenate(out).T)) if out else {}
 
 
 def main():
@@ -90,8 +123,13 @@ def main():
                 "test_recall_mean", "test_recall_std", "test_permuted_map_mean"]
         print(summary[cols].round(3).to_string(index=False))
 
+    def seeds(log_dir):
+        """Test MAP (x100) of every fine-tuning seed, in seed order."""
+        g = df[(df["log_dir"] == log_dir) & (df["split"] == "test") & (df["metric"] == MAP)]
+        return 100 * g.sort_values("seed")["value"].to_numpy()
+
     # ---- contrasts (paired bootstrap over test customers) ----
-    crow, prow = [], []
+    crow, prow, mrow = [], [], []
     for head in HEADS:
         s = summary[summary["head"] == head].set_index("method")
         aps = {m: load_ap(s.loc[m, "log_dir"]) for m in s.index}
@@ -100,12 +138,11 @@ def main():
             continue
         n = len(next(iter(aps.values())))
         assert all(len(a) == n for a in aps.values()), f"{head}: different test customers"
-        rng = np.random.default_rng(0)
-        idx = rng.integers(0, n, size=(args.boot, n)) if args.boot else None
+        boot = bootstrap_means(aps, args.boot)
 
         def contrast(a, b):
             d = 100 * (aps[a] - aps[b])
-            boots = d[idx].mean(1) if idx is not None else np.array([np.nan])
+            boots = boot[a] - boot[b] if args.boot else np.array([np.nan])   # same customers on both sides
             return {"diff_test_map": d.mean(), "ci_low": np.percentile(boots, 2.5),
                     "ci_high": np.percentile(boots, 97.5), "n_test_customers": n, "status": "ok"}
 
@@ -124,7 +161,15 @@ def main():
                 prow.append({"head": head, "contrast": f"{a} - {b}", "a": a, "b": b, "group": group,
                              "a_val_map": s.loc[a, "val_map_mean"], "b_val_map": s.loc[b, "val_map_mean"],
                              **contrast(a, b)})
-    for rows_, name in ((crow, "rec_contrasts"), (prow, "rec_posthoc")):
+        for a, b, rq in MATCHED:
+            if a in aps and b in aps:
+                sa, sb = seeds(s.loc[a, "log_dir"]), seeds(s.loc[b, "log_dir"])
+                assert rq == "setting" or SETTING_OF[a] == SETTING_OF[b], (a, b)
+                mrow.append({"head": head, "rq": rq, "setting": SETTING_OF[a], "a": a, "b": b, **contrast(a, b),
+                             "diff_test_recall": s.loc[a, "test_recall_mean"] - s.loc[b, "test_recall_mean"],
+                             "seeds_separated": bool(sa.min() > sb.max() or sa.max() < sb.min()),
+                             "a_seeds": " ".join(f"{x:.3f}" for x in sa), "b_seeds": " ".join(f"{x:.3f}" for x in sb)})
+    for rows_, name in ((crow, "rec_contrasts"), (prow, "rec_posthoc"), (mrow, "rec_matched")):
         table = pd.DataFrame(rows_)
         table.to_csv(os.path.join(ROOT, "results", "tables", f"{name}{args.suffix}.csv"), index=False)
         if len(table):

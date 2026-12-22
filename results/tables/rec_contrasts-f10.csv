@@ -1,0 +1,6 @@
+head,contrast,a,b,diff_test_map,ci_low,ci_high,n_test_customers,status
+twotower,+Item $-$ Control,item,control,0.14809158817980173,0.1215543588921035,0.17464929953688607,67144,ok
+twotower,+Link $-$ Control,link,control,-0.07707643112996705,-0.09862847914541577,-0.05376618794708855,67144,ok
+twotower,"+Item+Link $-$ max(+Item, +Link)",full,item,0.027144749188042855,0.004477991877786217,0.04983783678434701,67144,ok
+twotower,+Item+Link $-$ TVE-1,full,tve1,-0.03812077557219269,-0.06608965021614692,-0.01059493481703723,67144,ok
+twotower,Control $-$ pooled-target JEPA,control,basejepa,-0.15624619707585483,-0.18085972789826305,-0.1321380929532417,67144,ok

@@ -1,0 +1,4 @@
+split,cutoff,customers,label_pairs,distinct_articles,articles_without_pretraining_purchase,share_articles_cold,label_pairs_with_cold_article,share_pairs_cold,repeat_purchase_pairs,share_pairs_repeat
+val,2020-09-07,74575,237152,18674,944,0.0506,11148,0.047,8353,0.0352
+test,2020-09-14,67144,207996,17965,1432,0.0797,26946,0.1296,7826,0.0376
+all,2020-09-07,,,105542,35111,0.3327,,,,

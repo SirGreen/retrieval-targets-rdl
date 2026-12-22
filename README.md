@@ -10,6 +10,7 @@ relational databases: RelBench `rel-hm` (H&M), task `user-item-purchase`.
 | `configs/rel-hm/` | Pretraining configs (TVE-1, pooled-target JEPA, the 2x2 design, the post hoc variants, the pilots) and the fine-tuning config |
 | `scripts/` | Data preparation, job queues, probes, statistics, result collection and analysis |
 | `tests/` | Leakage, target-view, linked-forest, item-loss and metric tests |
+| `results/` | All results of the paper: raw run metrics, analysis tables, Table 1 and Fig. 2 as LaTeX, and `SUPPLEMENT.md` |
 | `docker/` | Pinned environment |
 
 ## Environment
@@ -85,18 +86,45 @@ scripts/dk.sh python -m pytest -q -p no:cacheprovider /workspace/tests
    ```
 5. **Statistics**: linking statistics (`scripts/bench/sharing_stats.py`), step time and memory
    (`scripts/bench/profile_forest.py`), cold-start articles (`scripts/data/cold_start.py`), overlap
-   of item-level targets with the recommendation labels (`scripts/data/label_overlap.py`); each
-   writes a CSV to `results/raw/`.
+   of item-level targets with the recommendation labels (`scripts/data/label_overlap.py`), distinct
+   articles per pretraining window (`scripts/data/window_sizes.py`); each writes a CSV to
+   `results/raw/`.
 6. **Analysis**:
    ```bash
-   python scripts/collect_results.py
-   M="scratch scratch3 tve1 basejepa control link item full item-noid item-ref scratch3m control-m item-m"
-   python scripts/analyze_rec.py --methods $M
-   python scripts/analyze_rec.py --methods $M --suffix=-f10
-   python scripts/make_paper_tables.py
+   python scripts/collect_results.py                    # run directories -> results/raw/finetune.csv
+   python scripts/analyze_rec.py                        # all training customers
+   python scripts/analyze_rec.py --suffix=-f10          # limited fine-tuning setting (10%)
+   python scripts/rec_coverage.py --data <relbench rel-hm folder with db/ and tasks/>
+   python scripts/pretrain_diagnostics.py
+   python scripts/probes/bootstrap_probes.py
+   python scripts/make_paper_tables.py                  # Table 1
+   python scripts/make_paper_figures.py                 # Fig. 2
+   python scripts/make_supplement.py                    # results/SUPPLEMENT.md
    ```
    Learning rates are selected on mean validation MAP; contrasts use paired bootstrap intervals over
-   test customers. Outputs: `results/tables/` (CSV) and `results/tables/latex/`.
+   test customers. Outputs: `results/tables/` (CSV), `results/tables/latex/`, `results/figures/latex/`
+   and `results/SUPPLEMENT.md`.
+
+## Results
+
+`results/` holds the outputs of every run reported in the paper, so the tables can be checked
+without training anything:
+
+- `results/raw/`: metrics of every fine-tuning run (`finetune.csv`: method, setting, learning rate,
+  seed, split, MAP@12 and Recall@12), the pilots, the probes and the data statistics.
+  Run directories in it are relative to the repository root.
+- `results/tables/`: learning-rate selection, all contrasts with bootstrap intervals, coverage of the
+  recommendation lists, pretraining diagnostics and probe intervals (CSV).
+- `results/tables/latex/rec_table.tex` and `results/figures/latex/contrasts.tex`: Table 1 and
+  Fig. 2 of the paper.
+- `results/SUPPLEMENT.md`: every table that the paper only summarizes (Recall, ID-GNN, all
+  contrasts, list coverage and overlap, best-seller reference, diagnostics, window sizes, probes).
+
+`make_paper_tables.py`, `make_paper_figures.py` and `make_supplement.py` rebuild their outputs from
+these files alone. `analyze_rec.py` (bootstrap intervals) and `rec_coverage.py` (list coverage)
+also need the per-customer AP and top-12 lists that the training scripts save in each run directory
+(about 1.5 GB in total; not included). Run them only with those run directories in place: without
+them `analyze_rec.py` overwrites the contrast tables with empty files.
 
 ## License
 

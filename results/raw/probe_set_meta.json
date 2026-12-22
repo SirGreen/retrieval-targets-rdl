@@ -1,0 +1,22 @@
+{
+ "rows": 25000,
+ "non_empty": 20000,
+ "top_groups": [
+  "Garment Upper body",
+  "Garment Lower body",
+  "Garment Full body",
+  "Underwear",
+  "Swimwear",
+  "Accessories",
+  "Socks & Tights",
+  "Shoes",
+  "Nightwear",
+  "Unknown"
+ ],
+ "split_counts": {
+  "train": 20004,
+  "test": 4996
+ },
+ "ts_min": "2019-09-09 00:00:00",
+ "ts_max": "2020-08-31 00:00:00"
+}

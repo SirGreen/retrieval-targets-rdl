@@ -3,7 +3,6 @@ __pycache__/
 .pytest_cache/
 downloads/
 logs/
-results/
 third_party/task-vector-estimation/data/
 third_party/task-vector-estimation/weights/
 third_party/task-vector-estimation/logs/

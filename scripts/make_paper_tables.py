@@ -1,37 +1,36 @@
-"""LaTeX tables from the analysis CSVs.
+"""LaTeX table of the paper (Table 1) from the analysis CSVs.
 
-Inputs (scripts/analyze_rec.py, once without and once with --suffix=-f10; scripts/probes):
-    results/tables/rec_summary.csv        rec_contrasts.csv         all training customers
-    results/tables/rec_summary-f10.csv    rec_contrasts-f10.csv     10% of the customers
-Outputs:
-    results/tables/latex/rec_table.tex       test MAP/Recall per method: two-tower (all, 10%), ID-GNN
-    results/tables/latex/rec_contrasts.tex   the five contrasts fixed in advance with 95% bootstrap intervals
-    results/tables/latex/rec_posthoc.tex     post hoc runs: two-tower test MAP by
-                                     fine-tuning setting ("--" = run not finished)
-Bold: best entry of a column if it exceeds the runner-up by more than its own std over seeds.
+Inputs (scripts/analyze_rec.py without and with --suffix=-f10; scripts/rec_coverage.py):
+    results/tables/rec_summary.csv       all training customers
+    results/tables/rec_summary-f10.csv   10% of them, the "limited fine-tuning setting"
+    results/tables/rec_popularity.csv    last week's best sellers as a reference
+Output:
+    results/tables/latex/rec_table.tex   two-tower test MAP@12: pretraining objective x fine-tuning setting
+Every column holds models with the same depth and batching, so its first row is the matched "from
+scratch" baseline of the rows below it. "--": combination not run. \\S marks runs decided after the
+first results. Bold: best entry of a column if its lead over the runner-up exceeds the std over seeds of
+both.
+All other numbers (Recall, ID-GNN, probes, every contrast) are in results/SUPPLEMENT.md
+(scripts/make_supplement.py).
 Usage: python scripts/make_paper_tables.py
 """
 import os
 
-import numpy as np
 import pandas as pd
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T = os.path.join(ROOT, "results", "tables")
 OUT = os.path.join(ROOT, "results", "tables", "latex")
-ROWS = [("scratch", "No pretraining"), ("tve1", "TVE-1"), ("basejepa", "Pooled-target JEPA"),
-        ("scratch3", "No pretraining$^\\dagger$"), ("control", "Control"), ("link", "+Link"),
-        ("item", "+Item"), ("full", "+Item+Link")]
-CONTRASTS = [("item", "+Item $-$ Control"), ("link", "+Link $-$ Control"),
-             ("full:BEST", "+Item+Link $-$ best$^\\ast$"), ("full:tve1", "+Item+Link $-$ TVE-1"),
-             ("control", "Control $-$ Pooled")]
-# Post hoc runs, grouped by the fine-tuning setting.
-POSTHOC_BLOCKS = [("2 layers, mixed cutoffs", [("scratch", "None"), ("basejepa", "Pooled-target JEPA"),
-                                               ("item-ref", "+Item$^\\S$")]),
-                  ("3 layers, mixed cutoffs", [("scratch3m", "None$^\\S$"), ("control-m", "Control$^\\S$"),
-                                               ("item-m", "+Item$^\\S$")]),
-                  ("3 layers, same cutoff", [("scratch3", "None"), ("control", "Control"), ("item", "+Item"),
-                                             ("item-noid", "+Item, no IDs$^\\S$")])]
+# column pairs (all, 10%): fine-tuning setting -> method names of the analysis scripts per row
+SETTINGS = [("2L-mixed", "A"), ("3L-same", "B"), ("3L-mixed$^\\S$", "C")]
+ROWS = [("None (scratch)", {"A": "scratch", "B": "scratch3", "C": "scratch3m"}),
+        ("TVE-1", {"A": "tve1"}),
+        ("Pooled", {"A": "basejepa", "B": "control", "C": "control-m"}),
+        ("Pooled+Item", {"A": "item-ref", "B": "item", "C": "item-m"}),
+        ("\\quad w/o article IDs", {"B": "item-noid"}),
+        ("Pooled+Link", {"B": "link"}),
+        ("Pooled+Item+Link", {"B": "full"})]
+POSTHOC = {"item-ref", "item-noid"}        # single cells marked \S; setting C is marked in the header
 
 
 def write(name, lines):
@@ -42,76 +41,46 @@ def write(name, lines):
 
 
 def main():
-    full = pd.read_csv(os.path.join(T, "rec_summary.csv"))
-    low = pd.read_csv(os.path.join(T, "rec_summary-f10.csv"))
-    cols = [(full[full["head"] == "twotower"], "test_map"), (full[full["head"] == "twotower"], "test_recall"),
-            (low[low["head"] == "twotower"], "test_map"), (low[low["head"] == "twotower"], "test_recall"),
-            (full[full["head"] == "idgnn"], "test_map")]
-    cols = [(s.set_index("method"), k) for s, k in cols]
+    data = []
+    for suffix in ("", "-f10"):
+        s = pd.read_csv(os.path.join(T, f"rec_summary{suffix}.csv"))
+        data.append(s[s["head"] == "twotower"].set_index("method"))
+    columns = [(key, s) for _, key in SETTINGS for s in data]
 
-    def best(s, k):
-        have = [m for m, _ in ROWS if m in s.index and not np.isnan(s.loc[m, f"{k}_mean"])]
-        order = sorted(have, key=lambda m: -s.loc[m, f"{k}_mean"])
-        if len(order) < 2:
-            return None
-        gap = s.loc[order[0], f"{k}_mean"] - s.loc[order[1], f"{k}_mean"]
-        return order[0] if gap > s.loc[order[0], f"{k}_std"] else None
+    def cell(methods, key, s):
+        m = methods.get(key)
+        return (m, s.loc[m, "test_map_mean"], s.loc[m, "test_map_std"]) if m in s.index else None
 
-    bests = [best(s, k) for s, k in cols]
-    lines = ["\\begin{tabular}{@{}l@{\\hspace{4pt}}c@{\\hspace{5pt}}c@{\\hspace{5pt}}c@{\\hspace{5pt}}c@{\\hspace{5pt}}c@{}}", "\\toprule",
-             " & \\multicolumn{2}{c}{Two-tower, all} & \\multicolumn{2}{c}{Two-tower, 10\\%} & ID-GNN \\\\",
-             "\\cmidrule(lr){2-3}\\cmidrule(lr){4-5}\\cmidrule(l){6-6}",
-             "Pretraining & MAP & Recall & MAP & Recall & MAP \\\\", "\\midrule"]
-    for method, label in ROWS:
+    rows = [(label, methods) for label, methods in ROWS if any(cell(methods, k, s) for k, s in columns)]
+    best = []
+    for key, s in columns:
+        top, second = sorted((c for c in (cell(m, key, s) for _, m in rows) if c), key=lambda c: -c[1])[:2]
+        best.append(top[0] if top[1] - second[1] > max(top[2], second[2]) else None)
+        print(f"{key}: best {top[0]} {top[1]:.4f} (std {top[2]:.4f}), then {second[0]} {second[1]:.4f} ({second[2]:.4f})"
+              f" -> {'bold' if best[-1] else 'no bold'}")
+
+    lines = ["\\begin{tabular}{@{}l@{\\hspace{4pt}}" + "@{\\hspace{6pt}}".join(["c@{\\hspace{3pt}}c"] * 3) + "@{}}", "\\toprule"]
+    lines.append(" & " + " & ".join(f"\\multicolumn{{2}}{{c}}{{{name}}}" for name, _ in SETTINGS) + " \\\\")
+    lines.append("\\cmidrule(lr){2-3}\\cmidrule(lr){4-5}\\cmidrule(l){6-7}")
+    lines += ["Pretraining objective & " + " & ".join(["all", "10\\%"] * 3) + " \\\\", "\\midrule"]
+    for label, methods in rows:
         cells = []
-        for (s, k), b in zip(cols, bests):
-            if method not in s.index:
+        for (key, s), b in zip(columns, best):
+            c = cell(methods, key, s)
+            if c is None:
                 cells.append("--")
                 continue
-            c = f"{s.loc[method, f'{k}_mean']:.2f}{{\\tiny$\\pm${s.loc[method, f'{k}_std']:.2f}}}"
-            cells.append(f"\\textbf{{{c}}}" if b == method else c)
-        if method == "scratch3":
+            mean = f"{c[1]:.2f}"
+            text = (f"\\textbf{{{mean}}}" if c[0] == b else mean) + f"{{\\tiny$\\pm${c[2]:.2f}}}"
+            cells.append(text + ("$^\\S$" if c[0] in POSTHOC else ""))
+        lines.append(f"{label} & " + " & ".join(cells) + " \\\\")
+        if methods.get("A") == "scratch":
             lines.append("\\midrule")
-        lines.append(f"{label} & " + " & ".join(cells) + " \\\\")
-    lines += ["\\bottomrule", "\\end{tabular}"]
+    pop = pd.read_csv(os.path.join(T, "rec_popularity.csv")).set_index(["split", "reference"])
+    ref = pop.loc[("test", "best_sellers_last_week"), "map"]
+    lines += ["\\midrule", f"\\multicolumn{{7}}{{@{{}}l}}{{No model: last week's 12 best sellers for every customer$^\\S$: {ref:.2f}}} \\\\",
+              "\\bottomrule", "\\end{tabular}"]
     write("rec_table.tex", lines)
-
-    cf = pd.read_csv(os.path.join(T, "rec_contrasts.csv"))
-    cl = pd.read_csv(os.path.join(T, "rec_contrasts-f10.csv"))
-    sets = [cf[cf["head"] == "twotower"], cl[cl["head"] == "twotower"], cf[cf["head"] == "idgnn"]]
-    lines = ["\\begin{tabular}{@{}l@{\\hspace{5pt}}c@{\\hspace{5pt}}c@{\\hspace{5pt}}c@{}}", "\\toprule",
-             "Contrast & Two-tower, all & Two-tower, 10\\% & ID-GNN \\\\", "\\midrule"]
-    for i, (_, label) in enumerate(CONTRASTS):
-        cells = []
-        for c in sets:
-            r = c.iloc[i]
-            if i == 2:   # "best": the caption says which cell was selected on validation per column
-                print("H3 reference cell:", r["head"], r["b"])
-            assert r["status"] == "ok", (label, r["status"])
-            sig = not (r["ci_low"] <= 0 <= r["ci_high"])
-            d = f"{r['diff_test_map']:+.2f}".replace("-", "$-$").replace("+", "$+$")
-            ci = f"{{\\tiny[{r['ci_low']:.2f}, {r['ci_high']:.2f}]}}".replace("-", "$-$")
-            cells.append((f"\\textbf{{{d}}}" if sig else d) + "\\," + ci)
-        lines.append(f"{label} & " + " & ".join(cells) + " \\\\")
-    lines += ["\\bottomrule", "\\end{tabular}"]
-    write("rec_contrasts.tex", lines)
-
-    # Post hoc table: two-tower test MAP in both regimes, rows grouped by fine-tuning setting.
-    tt = [s for s, k in cols[:4:2]]       # two-tower summaries: all customers, 10%
-    lines = ["\\begin{tabular}{@{}l@{\\hspace{6pt}}c@{\\hspace{6pt}}c@{}}", "\\toprule",
-             "Pretraining & Two-tower, all & Two-tower, 10\\% \\\\"]
-    for block, rows in POSTHOC_BLOCKS:
-        lines += ["\\midrule", f"\\multicolumn{{3}}{{@{{}}l}}{{\\emph{{Fine-tuning: {block}}}}} \\\\"]
-        for method, label in rows:
-            cells = []
-            for s in tt:
-                if method in s.index and not np.isnan(s.loc[method, "test_map_mean"]):
-                    cells.append(f"{s.loc[method, 'test_map_mean']:.2f}{{\\tiny$\\pm${s.loc[method, 'test_map_std']:.2f}}}")
-                else:
-                    cells.append("--")
-            lines.append(f"\\quad {label} & " + " & ".join(cells) + " \\\\")
-    lines += ["\\bottomrule", "\\end{tabular}"]
-    write("rec_posthoc.tex", lines)
 
 
 if __name__ == "__main__":
